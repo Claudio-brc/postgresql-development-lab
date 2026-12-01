@@ -91,22 +91,22 @@ BEGIN
           AND currency_code = 'USD'
           AND exchange_rate = 1500.0000000000
           AND scale(exchange_rate) = 10
-          AND total_amount = 300.000000
+          AND total_amount = 0.200000
           AND status = 'PENDING'
     ) THEN
         RAISE EXCEPTION 'Foreign-currency reservation snapshot is incorrect';
     END IF;
 
     IF calculate_reservation_potential_value_in_base_currency(v_reservation_id)
-           <> 450000.000000 THEN
+           <> 300.000000 THEN
         RAISE EXCEPTION 'Potential base-currency value is incorrect';
     END IF;
 
     v_payment_id := process_reservation_payment(
-        v_reservation_id, 100.000000, 'CREDIT_CARD', 1490.0000000000
+        v_reservation_id, 0.050000, 'CREDIT_CARD', 1490.0000000000
     );
 
-    IF calculate_reservation_balance(v_reservation_id) <> 200.000000
+    IF calculate_reservation_balance(v_reservation_id) <> 0.150000
        OR (SELECT status FROM reservations WHERE reservation_id = v_reservation_id)
            <> 'PENDING'
        OR (SELECT exchange_rate FROM payments WHERE payment_id = v_payment_id)
@@ -115,11 +115,11 @@ BEGIN
     END IF;
 
     PERFORM process_reservation_payment(
-        v_reservation_id, 150.000000, 'BANK_TRANSFER', 1510.0000000000
+        v_reservation_id, 0.100000, 'BANK_TRANSFER', 1510.0000000000
     );
 
-    IF calculate_reservation_amount_paid(v_reservation_id) <> 250.000000
-       OR calculate_reservation_balance(v_reservation_id) <> 50.000000
+    IF calculate_reservation_amount_paid(v_reservation_id) <> 0.150000
+       OR calculate_reservation_balance(v_reservation_id) <> 0.050000
        OR (SELECT status FROM reservations WHERE reservation_id = v_reservation_id)
            <> 'PENDING' THEN
         RAISE EXCEPTION 'Second partial payment is incorrect';
@@ -128,7 +128,7 @@ BEGIN
     v_rejected := FALSE;
     BEGIN
         PERFORM process_reservation_payment(
-            v_reservation_id, 50.010000, 'OVERPAY', 1515.0000000000
+            v_reservation_id, 0.060000, 'OVERPAY', 1515.0000000000
         );
     EXCEPTION WHEN raise_exception THEN
         GET STACKED DIAGNOSTICS v_error_message = MESSAGE_TEXT;
@@ -138,12 +138,12 @@ BEGIN
         v_rejected := TRUE;
     END;
 
-    IF NOT v_rejected OR calculate_reservation_amount_paid(v_reservation_id) <> 250.000000 THEN
+    IF NOT v_rejected OR calculate_reservation_amount_paid(v_reservation_id) <> 0.150000 THEN
         RAISE EXCEPTION 'Overpayment rejection was not atomic';
     END IF;
 
     PERFORM process_reservation_payment(
-        v_reservation_id, 50.000000, 'CASH', 1520.0000000000
+        v_reservation_id, 0.050000, 'CASH', 1520.0000000000
     );
 
     IF calculate_reservation_balance(v_reservation_id) <> 0.000000
@@ -155,7 +155,7 @@ BEGIN
     END IF;
 
     IF calculate_reservation_collected_value_in_base_currency(v_reservation_id)
-           <> 451500.000000 THEN
+           <> 301.500000 THEN
         RAISE EXCEPTION 'Collected base-currency value is incorrect';
     END IF;
 
@@ -184,7 +184,7 @@ BEGIN
         );
     EXCEPTION WHEN raise_exception THEN
         GET STACKED DIAGNOSTICS v_error_message = MESSAGE_TEXT;
-        IF v_error_message <> 'An exchange rate is required for a foreign-currency payment.' THEN
+        IF v_error_message <> 'An exchange-rate market is required for a foreign-currency payment.' THEN
             RAISE;
         END IF;
         v_rejected := TRUE;
@@ -291,7 +291,7 @@ BEGIN
           AND r.exchange_rate = 0.2000000000
           AND p.exchange_rate = 0.2100000000
           AND r.status = 'PENDING'
-          AND calculate_reservation_balance(r.reservation_id) = 60.000000
+          AND calculate_reservation_balance(r.reservation_id) = 460.000000
     ) THEN
         RAISE EXCEPTION 'Explicit-currency partial creation is incorrect';
     END IF;
