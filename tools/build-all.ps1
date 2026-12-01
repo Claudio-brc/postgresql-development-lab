@@ -143,8 +143,20 @@ foreach ($File in $ScenarioFiles) {
 
 Set-Content `
     -Path $MasterScript `
-    -Value $Builder.ToString()
+    -Value ($Builder.ToString().TrimEnd() + [Environment]::NewLine) `
+    -NoNewline
 
 Write-Host ""
 Write-Host "Generated: $MasterScript" -ForegroundColor Green
+
+Write-Info ""
+Write-Info "Building pgAdmin-compatible upgrade..."
+
+& (Join-Path $PSScriptRoot "build-upgrade.ps1") `
+    -Upgrade "014_exchange_rates_and_currency_conversion.sql"
+
+if (!$?) {
+    throw "Upgrade build failed."
+}
+
 Write-Host "Done." -ForegroundColor Green

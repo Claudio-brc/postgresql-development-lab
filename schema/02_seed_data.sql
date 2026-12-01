@@ -38,10 +38,21 @@ INSERT INTO app_settings
 (setting_key, setting_value, description)
 VALUES
 ('base_currency_code', 'ARS', 'Currency used for consolidated financial reporting'),
+('usd_exchange_rate_market', 'BLUE', 'Default USD exchange-rate market'),
 ('weekly_discount_percent', '10', 'Discount applied to weekly stays'),
 ('weekly_discount_nights', '7', 'Minimum nights to apply weekly discount'),
 ('max_pending_reservations', '3', 'Maximum pending reservations per guest'),
 ('max_stay_nights', '30', 'Maximum allowed stay');
+
+INSERT INTO exchange_rate_markets (
+    source_currency_code,
+    target_currency_code,
+    market,
+    description
+)
+VALUES
+    ('USD', 'ARS', 'BLUE', 'Argentine informal USD selling market'),
+    ('USD', 'ARS', 'MEP', 'Argentine securities-based USD selling market');
 
 INSERT INTO reservations (
     guest_id,

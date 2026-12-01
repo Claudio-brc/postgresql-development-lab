@@ -78,6 +78,12 @@ jobs:
             -d postgresql_development_lab \
             -f examples/14_property_capacity.sql
 
+          psql -X -v ON_ERROR_STOP=1 \
+            -h localhost \
+            -U postgres \
+            -d postgresql_development_lab \
+            -f examples/15_exchange_rates_and_currency_conversion.sql
+
       - name: Test property-capacity upgrade
         env:
           PGPASSWORD: postgres
@@ -145,6 +151,28 @@ jobs:
             -d pdl_user_roles_upgrade \
             -f tests/upgrades/010_add_user_roles.sql
 
+      - name: Test exchange-rate upgrade on installed schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -X -v ON_ERROR_STOP=1 \
+            -h localhost \
+            -U postgres \
+            -d postgresql_development_lab \
+            -f schema/upgrades/014_exchange_rates_and_currency_conversion.sql
+
+          psql -X -v ON_ERROR_STOP=1 \
+            -h localhost \
+            -U postgres \
+            -d postgresql_development_lab \
+            -f schema/upgrades/014_exchange_rates_and_currency_conversion.sql
+
+          psql -X -v ON_ERROR_STOP=1 \
+            -h localhost \
+            -U postgres \
+            -d postgresql_development_lab \
+            -f examples/15_exchange_rates_and_currency_conversion.sql
+
       - name: Test property-capacity migration fixture
         env:
           PGPASSWORD: postgres
@@ -155,3 +183,14 @@ jobs:
             -U postgres \
             -d pdl_property_capacity_upgrade \
             -f tests/upgrades/013_property_capacity.sql
+
+      - name: Test exchange-rate migration fixture
+        env:
+          PGPASSWORD: postgres
+        run: |
+          createdb -h localhost -U postgres pdl_exchange_rates_upgrade
+          psql -X -v ON_ERROR_STOP=1 \
+            -h localhost \
+            -U postgres \
+            -d pdl_exchange_rates_upgrade \
+            -f tests/upgrades/014_exchange_rates_and_currency_conversion.sql

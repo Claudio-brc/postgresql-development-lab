@@ -4,6 +4,8 @@ DROP TABLE IF EXISTS error_log CASCADE;
 DROP TABLE IF EXISTS reservation_status_audit CASCADE;
 DROP TABLE IF EXISTS payments CASCADE;
 DROP TABLE IF EXISTS reservations CASCADE;
+DROP TABLE IF EXISTS exchange_rates CASCADE;
+DROP TABLE IF EXISTS exchange_rate_markets CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
 DROP TABLE IF EXISTS properties CASCADE;
 DROP TABLE IF EXISTS guests CASCADE;
@@ -166,6 +168,73 @@ BEFORE INSERT OR UPDATE OF property_code, property_type ON properties
 FOR EACH ROW
 EXECUTE FUNCTION set_property_code();
 
+CREATE TABLE exchange_rate_markets (
+    source_currency_code VARCHAR(3) NOT NULL,
+    target_currency_code VARCHAR(3) NOT NULL,
+    market               VARCHAR(30) NOT NULL,
+    is_active            BOOLEAN NOT NULL DEFAULT TRUE,
+    description          VARCHAR(255),
+
+    CONSTRAINT pk_exchange_rate_markets
+        PRIMARY KEY (source_currency_code, target_currency_code, market),
+    CONSTRAINT chk_exchange_rate_markets_source_currency
+        CHECK (source_currency_code ~ '^[A-Z]{3}$'),
+    CONSTRAINT chk_exchange_rate_markets_target_currency
+        CHECK (target_currency_code ~ '^[A-Z]{3}$'),
+    CONSTRAINT chk_exchange_rate_markets_distinct_currencies
+        CHECK (source_currency_code <> target_currency_code),
+    CONSTRAINT chk_exchange_rate_markets_market
+        CHECK (market ~ '^[A-Z0-9][A-Z0-9_-]{0,29}$')
+);
+
+CREATE TABLE exchange_rates (
+    exchange_rate_id      BIGSERIAL PRIMARY KEY,
+    source_currency_code  VARCHAR(3) NOT NULL,
+    target_currency_code  VARCHAR(3) NOT NULL,
+    market                VARCHAR(30) NOT NULL,
+    exchange_rate         NUMERIC(20,10) NOT NULL,
+    source_type           VARCHAR(20) NOT NULL,
+    provider_name         VARCHAR(100) NOT NULL,
+    provider_published_at TIMESTAMPTZ NOT NULL,
+    recorded_at           TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_exchange_rates_market
+        FOREIGN KEY (source_currency_code, target_currency_code, market)
+        REFERENCES exchange_rate_markets (
+            source_currency_code, target_currency_code, market
+        ),
+    CONSTRAINT chk_exchange_rates_source_currency
+        CHECK (source_currency_code ~ '^[A-Z]{3}$'),
+    CONSTRAINT chk_exchange_rates_target_currency
+        CHECK (target_currency_code ~ '^[A-Z]{3}$'),
+    CONSTRAINT chk_exchange_rates_value
+        CHECK (exchange_rate > 0),
+    CONSTRAINT chk_exchange_rates_source_type
+        CHECK (source_type IN ('EXTERNAL', 'MANUAL')),
+    CONSTRAINT chk_exchange_rates_provider_name
+        CHECK (BTRIM(provider_name) <> ''),
+    CONSTRAINT uq_exchange_rates_observation
+        UNIQUE (
+            source_currency_code,
+            target_currency_code,
+            market,
+            source_type,
+            provider_name,
+            provider_published_at,
+            exchange_rate
+        )
+);
+
+CREATE INDEX idx_exchange_rates_latest
+    ON exchange_rates (
+        source_currency_code,
+        target_currency_code,
+        market,
+        provider_published_at DESC,
+        recorded_at DESC,
+        exchange_rate_id DESC
+    );
+
 CREATE TABLE reservations (
     reservation_id      BIGSERIAL PRIMARY KEY,
 
@@ -207,6 +276,8 @@ CREATE TABLE reservations (
                         NOT NULL
                         CHECK (exchange_rate > 0),
 
+    exchange_rate_id    BIGINT,
+
     created_at          TIMESTAMPTZ
                         NOT NULL
                         DEFAULT CURRENT_TIMESTAMP,
@@ -224,6 +295,10 @@ CREATE TABLE reservations (
     CONSTRAINT fk_reservations_created_by_user
         FOREIGN KEY (created_by_user_id)
         REFERENCES users(user_id),
+
+    CONSTRAINT fk_reservations_exchange_rate
+        FOREIGN KEY (exchange_rate_id)
+        REFERENCES exchange_rates(exchange_rate_id),
 
     CONSTRAINT chk_reservation_dates
         CHECK (check_out_date > check_in_date),
@@ -292,6 +367,8 @@ CREATE TABLE payments (
                         NOT NULL
                         CHECK (exchange_rate > 0),
 
+    exchange_rate_id    BIGINT,
+
     payment_method      VARCHAR(30) NOT NULL,
 
     status              VARCHAR(20)
@@ -314,7 +391,11 @@ CREATE TABLE payments (
 
     CONSTRAINT fk_payments_reservations
         FOREIGN KEY (reservation_id)
-        REFERENCES reservations(reservation_id)
+        REFERENCES reservations(reservation_id),
+
+    CONSTRAINT fk_payments_exchange_rate
+        FOREIGN KEY (exchange_rate_id)
+        REFERENCES exchange_rates(exchange_rate_id)
 );
 
 CREATE TABLE app_settings (
@@ -329,6 +410,12 @@ CREATE TABLE app_settings (
         CHECK (
             setting_key <> 'base_currency_code'
             OR setting_value ~ '^[A-Z]{3}$'
+        ),
+
+    CONSTRAINT chk_app_settings_usd_exchange_rate_market
+        CHECK (
+            setting_key <> 'usd_exchange_rate_market'
+            OR setting_value ~ '^[A-Z0-9][A-Z0-9_-]{0,29}$'
         )
 
 );
@@ -388,12 +475,26 @@ BEGIN
         NEW.currency_code,
         NEW.exchange_rate
     );
+
+    IF NEW.exchange_rate_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM exchange_rates AS er
+        WHERE er.exchange_rate_id = NEW.exchange_rate_id
+          AND er.source_currency_code = NEW.currency_code
+          AND er.target_currency_code = get_setting('base_currency_code')
+          AND er.exchange_rate = NEW.exchange_rate
+    ) THEN
+        RAISE EXCEPTION
+            'Exchange-rate record % does not match reservation currency % and rate %.',
+            NEW.exchange_rate_id, NEW.currency_code, NEW.exchange_rate;
+    END IF;
+
     RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER trg_reservations_validate_currency_snapshot
-BEFORE INSERT OR UPDATE OF currency_code, exchange_rate ON reservations
+BEFORE INSERT OR UPDATE OF currency_code, exchange_rate, exchange_rate_id ON reservations
 FOR EACH ROW
 EXECUTE FUNCTION validate_reservation_currency_snapshot();
 
@@ -422,12 +523,26 @@ BEGIN
     END IF;
 
     PERFORM validate_currency_exchange_rate(v_currency_code, NEW.exchange_rate);
+
+    IF NEW.exchange_rate_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM exchange_rates AS er
+        WHERE er.exchange_rate_id = NEW.exchange_rate_id
+          AND er.source_currency_code = v_currency_code
+          AND er.target_currency_code = get_setting('base_currency_code')
+          AND er.exchange_rate = NEW.exchange_rate
+    ) THEN
+        RAISE EXCEPTION
+            'Exchange-rate record % does not match payment currency % and rate %.',
+            NEW.exchange_rate_id, v_currency_code, NEW.exchange_rate;
+    END IF;
+
     RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER trg_payments_validate_exchange_rate
-BEFORE INSERT OR UPDATE OF reservation_id, exchange_rate ON payments
+BEFORE INSERT OR UPDATE OF reservation_id, exchange_rate, exchange_rate_id ON payments
 FOR EACH ROW
 EXECUTE FUNCTION validate_payment_exchange_rate();
 
